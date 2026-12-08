@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 #
 # Register a GitHub Actions self-hosted runner for ONE private repo on this Mac, and run it as
-# a LaunchDaemon under a dedicated, non-admin `ci` user. See ios/SELF-HOSTED-CI.md.
+# a LaunchAgent inside the dedicated, non-admin `ci` user's login session. See ios/SELF-HOSTED-CI.md.
+# `ci` must be logged in (fast user switching, or automatic login on a dedicated CI Mac): Xcode
+# app and Simulator tests need the user session's testmanagerd, which a LaunchDaemon doesn't have.
 #
 #   bash add-self-hosted-runner.sh <owner/repo> [runner-name] [extra-labels]
 #
@@ -30,7 +32,8 @@ VISIBILITY="$(gh repo view "$REPO" --json visibility -q .visibility)"
 LABELS="${REPO#*/}${EXTRA_LABELS:+,$EXTRA_LABELS}"
 RUNNER_DIR="$CI_HOME/actions-runners/${REPO#*/}"
 LABEL="actions.runner.${SLUG}.${NAME}"
-PLIST="/Library/LaunchDaemons/${LABEL}.plist"
+PLIST="$CI_HOME/Library/LaunchAgents/${LABEL}.plist"
+CI_UID="$(id -u "$CI_USER")"
 LOG_DIR="$CI_HOME/Library/Logs/$LABEL"
 
 echo "→ Runner '$NAME' for $REPO (labels: self-hosted, macOS, ARM64, $LABELS) in $RUNNER_DIR"
@@ -47,7 +50,13 @@ GOT="$(shasum -a 256 "$TMP/$ASSET" | cut -d' ' -f1)"
 [[ -n "$WANT" && "$WANT" == "$GOT" ]] || { echo "✗ Checksum mismatch for $ASSET." >&2; exit 1; }
 chmod 644 "$TMP/$ASSET"; chmod 755 "$TMP"
 
-sudo -u "$CI_USER" mkdir -p "$RUNNER_DIR" "$LOG_DIR"
+if ! who | awk '{print $1, $2}' | grep -qx "$CI_USER console"; then
+  echo "✗ '$CI_USER' is not logged in. Log in as $CI_USER once (fast user switching), switch back" >&2
+  echo "  without logging out, then rerun. On a dedicated CI Mac, turn on automatic login for $CI_USER." >&2
+  exit 1
+fi
+
+sudo -u "$CI_USER" mkdir -p "$RUNNER_DIR" "$LOG_DIR" "$CI_HOME/Library/LaunchAgents"
 sudo -u "$CI_USER" tar xzf "$TMP/$ASSET" -C "$RUNNER_DIR"
 
 # Registration token: short-lived, created with your gh login, never written to disk.
@@ -83,7 +92,7 @@ printf 'LANG=en_US.UTF-8\nLC_ALL=en_US.UTF-8\nACTIONS_RUNNER_HOOK_JOB_STARTED=%s
 sudo -u "$CI_USER" cp "$RUNNER_DIR/bin/runsvc.sh" "$RUNNER_DIR/runsvc.sh"
 sudo -u "$CI_USER" chmod 755 "$RUNNER_DIR/runsvc.sh"
 
-# A LaunchDaemon starts at boot without anyone logged in, and runs as the ci user.
+# A LaunchAgent in ci's GUI session (gui/<uid>), so xcodebuild test can reach testmanagerd.
 cat > "$TMP/$LABEL.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -91,17 +100,13 @@ cat > "$TMP/$LABEL.plist" <<PLIST
 <dict>
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key><array><string>$RUNNER_DIR/runsvc.sh</string></array>
-  <key>UserName</key><string>$CI_USER</string>
-  <key>GroupName</key><string>staff</string>
   <key>WorkingDirectory</key><string>$RUNNER_DIR</string>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>SessionCreate</key><true/>
   <key>ProcessType</key><string>Interactive</string>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>HOME</key><string>$CI_HOME</string>
-    <key>USER</key><string>$CI_USER</string>
     <key>ACTIONS_RUNNER_SVC</key><string>1</string>
   </dict>
   <key>StandardOutPath</key><string>$LOG_DIR/stdout.log</string>
@@ -110,13 +115,13 @@ cat > "$TMP/$LABEL.plist" <<PLIST
 </plist>
 PLIST
 plutil -lint "$TMP/$LABEL.plist" >/dev/null
-sudo launchctl bootout "system/$LABEL" 2>/dev/null || true
-sudo install -o root -g wheel -m 644 "$TMP/$LABEL.plist" "$PLIST"
-sudo launchctl bootstrap system "$PLIST"
+sudo launchctl bootout "gui/$CI_UID/$LABEL" 2>/dev/null || true
+sudo install -o "$CI_USER" -g staff -m 644 "$TMP/$LABEL.plist" "$PLIST"
+sudo launchctl bootstrap "gui/$CI_UID" "$PLIST"
 
 echo "✓ Installed $PLIST"
 echo "  Status:  gh api repos/$REPO/actions/runners -q '.runners[] | \"\\(.name) \\(.status)\"'"
 echo "  Logs:    $LOG_DIR/"
-echo "  Remove:  sudo launchctl bootout system/$LABEL && sudo rm $PLIST"
+echo "  Remove:  sudo launchctl bootout gui/$CI_UID/$LABEL, then delete $PLIST"
 echo "           then delete the runner in the repo's Settings › Actions › Runners."
 echo "  Workflows: runs-on: \${{ fromJSON(vars.CI_RUNS_ON || '[\"self-hosted\", \"macOS\", \"${REPO#*/}\"]') }}"

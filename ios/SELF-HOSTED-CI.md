@@ -28,17 +28,20 @@ A runner executes whatever a pull request's workflow and code tell it to. So:
 - **One runner per repo.** On a personal account, runners attach to a single repository. A GitHub organization can share one runner across all its repos, but that means moving repos into it.
   - Several runners can live side by side on one Mac. Each gets its own folder (`/Users/ci/actions-runners/<repo>`) and its own service.
   - They all share the same `ci` user, Xcode, Homebrew tools and caches.
-- **A LaunchDaemon, not a LaunchAgent.** The runner starts at boot with nobody logged in, as `ci`, with its own security session (`SessionCreate`).
-  - The plist is at `/Library/LaunchDaemons/actions.runner.<owner>-<repo>.<name>.plist`.
+- **A LaunchAgent in `ci`'s logged-in session.** The runner runs as `ci` inside a real login session (`gui/<uid>` with `LimitLoadToSessionType = Aqua`).
+  - **Why not a LaunchDaemon:** `xcodebuild test` for app-hosted macOS tests and iOS Simulator tests needs `testmanagerd`, which only exists in a logged-in user's session. Under a LaunchDaemon, Swift package tests and plain builds work, but app tests fail with *"Failed to establish communication with the test runner … com.apple.testmanagerd.control"*. If your workflow pipes `make … | tee` without `pipefail` (see below), that failure is hidden and CI shows green.
+  - The plist is at `/Users/ci/Library/LaunchAgents/actions.runner.<owner>-<repo>.<name>.plist`.
   - Logs are in `/Users/ci/Library/Logs/<label>/`.
-  - Xcode builds, Swift package tests, macOS app-hosted tests and iOS Simulator tests all ran fine this way.
+  - **`ci` must be logged in.**
+    - **Dedicated CI Mac:** set automatic login to `ci`, so it comes back by itself after a restart.
+    - **Shared Mac:** another user auto-logs in. After a restart, log `ci` in once with fast user switching (screen sharing or Splashtop works), then switch back without logging out. Until then the runner is offline, and the hosted fallback applies.
 - **Labels.** Every runner gets `self-hosted, macOS, ARM64`, plus the repo name as a label, so a workflow can't accidentally land on another repo's runner.
 - **A fallback to hosted Macs.** Workflows read their runner from a repository variable, so switching to GitHub's Macs while the mini is offline needs no code change.
 
 ## One-time setup on the Mac
 
 1. **Always on:** in System Settings › Energy, turn off sleep and turn on **Start up automatically after a power failure**. FileVault should be off, or the Mac can't boot unattended.
-2. **Create the `ci` user:** System Settings › Users & Groups › **Add User…** › **Standard**. Give it a strong password and save it in your password manager. You won't need to log in as `ci`.
+2. **Create the `ci` user:** System Settings › Users & Groups › **Add User…** › **Standard**. Give it a strong password and save it in your password manager. **Log in as `ci` once** (fast user switching), skip the Apple Account and Siri setup, then switch back without logging out. On a dedicated CI Mac, turn on automatic login for `ci`.
 3. **Tools available to all users:** Xcode in `/Applications/Xcode.app` with its license accepted (`sudo xcodebuild -license accept`), and Homebrew tools such as `xcodegen` and `swiftlint` in `/opt/homebrew/bin`. `ci` uses them but can't install new ones, so install them from your account first.
 4. **`gh`** logged in as an admin of the repos.
 
@@ -55,7 +58,7 @@ The script:
 2. downloads the latest runner and checks its SHA-256 against GitHub's published digest;
 3. registers it with a short-lived token from `gh` (never written to disk);
 4. gives it a clean `PATH`;
-5. installs and starts the LaunchDaemon.
+5. installs and starts the LaunchAgent in `ci`'s session. It stops with instructions if `ci` isn't logged in.
 
 It asks for your password once, for `sudo`. Run it again to reinstall; it replaces the existing registration.
 
@@ -84,6 +87,16 @@ app="${app:-/Applications/Xcode.app}"
 echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
 ```
 
+**Make piped steps fail properly.** Set the workflow's default shell to `bash`, which GitHub runs with `-eo pipefail`. Without it, a step like `make test 2>&1 | tee test.log` reports `tee`'s exit status, and failing tests pass:
+
+```yaml
+defaults:
+  run:
+    shell: bash
+```
+
+In a Makefile, a `for` loop over packages also hides failures: `bash -e` doesn't stop a loop at a failing command. Collect them and `exit 1` at the end.
+
 **Don't `brew install` in the workflow.** `ci` can't write to Homebrew. Use `command -v xcodegen || brew install xcodegen`, which is a no-op on the mini when the tool is already there and still works on hosted fallbacks.
 
 ## Before making a repo public
@@ -91,7 +104,7 @@ echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
 Do this **before** flipping a repo from private to public:
 
 1. **Move CI to GitHub's runners.** Set every `runs-on` to a hosted label, for example `macos-26`. Setting the `CI_RUNS_ON` variable isn't enough: a pull request can edit the workflow.
-2. **Remove the runner.** Stop and delete its LaunchDaemon (see [Operating it](#operating-it)), then delete it under the repo's Settings › Actions › Runners.
+2. **Remove the runner.** Stop and delete its LaunchAgent (see [Operating it](#operating-it)), then delete it under the repo's Settings › Actions › Runners.
 3. **Turn on approval for outside contributors.** Under Settings › Actions › General, set "Require approval for all outside collaborators" (or stricter) for fork pull request workflows.
 4. **Check the history for secrets.** Making a repo public publishes every commit, not just the latest. Check the git history, Actions logs and artifacts for secrets before you flip it.
 
@@ -100,8 +113,9 @@ If step 1 or 2 is forgotten, the job-started hook fails every job on the Mac run
 ## Operating it
 
 - **Jobs run one at a time per runner.** A workflow with two jobs, such as lint and test, runs them back to back. That's still far faster than a hosted queue. For parallel jobs, add a second runner for the same repo with a different name.
-- **Restart:** `sudo launchctl kickstart -k system/<label>`.
-- **Remove:** `sudo launchctl bootout system/<label> && sudo rm /Library/LaunchDaemons/<label>.plist`, then delete the runner under the repo's Settings › Actions › Runners.
+- **Restart:** `sudo launchctl kickstart -k gui/$(id -u ci)/<label>`.
+- **Remove:** `sudo launchctl bootout gui/$(id -u ci)/<label>`, delete `/Users/ci/Library/LaunchAgents/<label>.plist`, then delete the runner under the repo's Settings › Actions › Runners.
+- **After a restart (shared Mac):** log `ci` in again with fast user switching. Check with `who`, which should list `ci console`.
 - **Updates:** the runner updates itself between jobs.
 - **Disk:** each repo's work tree and DerivedData live under `/Users/ci/actions-runners/<repo>/_work`. Clear `_work` if it grows.
 - **Merging while GitHub is down:** if the runner is offline and hosted Macs are also stuck, run the same checks locally on the PR's exact head commit, for example `make lint test`. Say so in a PR comment before merging. Never merge on a guess.
