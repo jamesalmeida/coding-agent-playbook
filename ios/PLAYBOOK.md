@@ -52,6 +52,7 @@ Before scaffolding a new iOS app, also read the day-one checklist in [`ios/READM
 - **Project setup:** XcodeGen (`project.yml`), minimum deployment target **iOS 26.0** (unless asked otherwise), opaque 1024×1024 app icon, and **all four interface orientations** on iPhone and iPad (App Store Connect rejects portrait-only for iPad multitasking — error 90474).
 - **Shared UI (`gsv-ios-kit`):** Depend on `https://github.com/jamesalmeida/gsv-ios-kit.git` via git tag (`exactVersion`), **never** a local `path:` dependency (Xcode cannot open two apps sharing a path-local package). Include `GSVAbout` (`GSVBuildSection()` in Settings) + bundled `RELEASE-NOTES.md`. Do not add private `gsv-ios-kit` SPM fetches to GitHub Actions CI without credentials.
 - **Starter docs & script:** Scaffold `CLAUDE.md`, `AGENTS.md`, `docs/*`, and `scripts/archive-testflight.sh` from [`ios/`](README.md) on day one.
+- **CI:** GitHub's hosted Macs often queue for hours or get cancelled. For private repos, run CI on the local Mac mini: [`ios/SELF-HOSTED-CI.md`](SELF-HOSTED-CI.md) (one command per repo). Never on public repos.
 - **iPhone Duo:** If the app must run on the iPhone Duo (or any foldable), read [`ios/IPHONE-DUO.md`](IPHONE-DUO.md) before designing layouts. It covers the hinge API, postures, measured geometry, simulator folding, and on-device testing.
 
 ---
@@ -98,5 +99,6 @@ When James approves a TestFlight upload:
 | `~/dev/AGENTS.md` | Multi-repo workspace map under `~/dev` |
 | `~/dev/coding-agent-playbook/ios/` | Canonical iOS playbook, docs templates, and TestFlight script template |
 | `~/dev/coding-agent-playbook/web/` | Canonical web app playbook and starter template |
+| `~/dev/coding-agent-playbook/ios/SELF-HOSTED-CI.md` | Running GitHub Actions for private Mac/iOS repos on a local Mac mini, plus `ios/scripts/add-self-hosted-runner.sh` |
 | `~/dev/coding-agent-playbook/ios/IPHONE-DUO.md` | iPhone Duo field notes: hinge API, postures, geometry, simulator and device testing |
 | `~/dev/gsv-ios-kit` | Shared SwiftUI SPM (pin via git tag + `exactVersion`) |

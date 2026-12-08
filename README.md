@@ -18,6 +18,7 @@ Built to work across whichever harness I'm using on a given task — **T3 Code**
 
 - **iOS ops & releases:** [`ios/PLAYBOOK.md`](ios/PLAYBOOK.md) — worktree + PR workflow, cross-harness rules, `com.gsv.*` defaults, TestFlight guardrails
 - **New iOS app scaffold:** [`ios/README.md`](ios/README.md) — day-one docs chain, `gsv-ios-kit`, and scripted TestFlight setup
+- **CI for Mac/iOS repos:** [`ios/SELF-HOSTED-CI.md`](ios/SELF-HOSTED-CI.md) — self-hosted GitHub Actions runner on a local Mac mini (private repos only), with a one-command setup script
 - **iPhone Duo / foldables:** [`ios/IPHONE-DUO.md`](ios/IPHONE-DUO.md) — hinge API, postures, measured geometry, simulator folding, and on-device testing
 - **Web ops & hosting:** [`web/PLAYBOOK.md`](web/PLAYBOOK.md) — spend/ship guardrails, repo setup, stack defaults, and harness rules
 - **New web app starter:** [`web/README.md`](web/README.md) — lightweight `CLAUDE.md` / `AGENTS.md` starter for web repos
