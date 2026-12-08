@@ -53,6 +53,7 @@ Before scaffolding a new iOS app, also read the day-one checklist in [`ios/READM
 - **Shared UI (`gsv-ios-kit`):** Depend on `https://github.com/jamesalmeida/gsv-ios-kit.git` via git tag (`exactVersion`), **never** a local `path:` dependency (Xcode cannot open two apps sharing a path-local package). Include `GSVAbout` (`GSVBuildSection()` in Settings) + bundled `RELEASE-NOTES.md`. Do not add private `gsv-ios-kit` SPM fetches to GitHub Actions CI without credentials.
 - **Starter docs & script:** Scaffold `CLAUDE.md`, `AGENTS.md`, `docs/*`, and `scripts/archive-testflight.sh` from [`ios/`](README.md) on day one.
 - **CI:** GitHub's hosted Macs often queue for hours or get cancelled. For private repos, run CI on the local Mac mini: [`ios/SELF-HOSTED-CI.md`](SELF-HOSTED-CI.md) (one command per repo). Never on public repos.
+- **Making a repo public:** **stop and run the checklist in [`ios/SELF-HOSTED-CI.md`](SELF-HOSTED-CI.md#before-making-a-repo-public) first.** If the repo uses the self-hosted runner, move its CI to GitHub's runners and remove the runner before changing visibility. Agents must never change a repo's visibility without James's explicit approval.
 - **iPhone Duo:** If the app must run on the iPhone Duo (or any foldable), read [`ios/IPHONE-DUO.md`](IPHONE-DUO.md) before designing layouts. It covers the hinge API, postures, measured geometry, simulator folding, and on-device testing.
 
 ---

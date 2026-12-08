@@ -20,6 +20,7 @@ A runner executes whatever a pull request's workflow and code tell it to. So:
   - `ci` has **no Apple Account or iCloud**.
   - `ci` has **no signing identities** and **no App Store Connect key**.
   Your release signing keys stay in your own login keychain, out of the runner's reach.
+- **A guard on the Mac refuses public repos.** Every runner gets a job-started hook, `/Users/ci/actions-runners/hooks/refuse-public-repo.sh`. It reads the repository's visibility from GitHub's event payload and fails the job before any step runs if the repo is public. It's owned by root, and the runner user can't write to it, so neither a job nor a pull request that edits the workflow can switch it off. If a repo is made public and nobody remembers to move its CI, jobs fail loudly instead of running strangers' code.
 - **CI workflows get no secrets.** Use `permissions: contents: read`. Releases (TestFlight, notarization) stay as local scripts run from your account, not CI jobs on this runner.
 
 ## How it's set up
@@ -84,6 +85,17 @@ echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
 ```
 
 **Don't `brew install` in the workflow.** `ci` can't write to Homebrew. Use `command -v xcodegen || brew install xcodegen`, which is a no-op on the mini when the tool is already there and still works on hosted fallbacks.
+
+## Before making a repo public
+
+Do this **before** flipping a repo from private to public:
+
+1. **Move CI to GitHub's runners.** Set every `runs-on` to a hosted label, for example `macos-26`. Setting the `CI_RUNS_ON` variable isn't enough: a pull request can edit the workflow.
+2. **Remove the runner.** Stop and delete its LaunchDaemon (see [Operating it](#operating-it)), then delete it under the repo's Settings › Actions › Runners.
+3. **Turn on approval for outside contributors.** Under Settings › Actions › General, set "Require approval for all outside collaborators" (or stricter) for fork pull request workflows.
+4. **Check the history for secrets.** Making a repo public publishes every commit, not just the latest. Check the git history, Actions logs and artifacts for secrets before you flip it.
+
+If step 1 or 2 is forgotten, the job-started hook fails every job on the Mac runner with an error naming the repo.
 
 ## Operating it
 

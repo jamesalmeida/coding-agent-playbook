@@ -59,7 +59,27 @@ TOKEN="$(gh api -X POST "repos/$REPO/actions/runners/registration-token" -q .tok
 # config.sh records the caller's PATH; give the ci user a clean one instead.
 printf '%s' '/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
   | sudo -u "$CI_USER" tee "$RUNNER_DIR/.path" >/dev/null
-printf 'LANG=en_US.UTF-8\nLC_ALL=en_US.UTF-8\n' | sudo -u "$CI_USER" tee "$RUNNER_DIR/.env" >/dev/null
+
+# Job-started hook shared by every runner on this Mac: refuses any job whose repository is
+# public. Owned by root, so a job (or a pull request editing the workflow) cannot disable it.
+HOOK_DIR="$CI_HOME/actions-runners/hooks"
+HOOK="$HOOK_DIR/refuse-public-repo.sh"
+cat > "$TMP/refuse-public-repo.sh" <<'HOOK'
+#!/bin/bash
+# Job-started hook for self-hosted runners: refuse every job from a public repository.
+# A public repo lets anyone open a pull request, and its code would run on this Mac.
+# Owned by root and not writable by the runner user, so a job cannot disable it.
+private="$(/usr/bin/plutil -extract repository.private raw -o - "${GITHUB_EVENT_PATH:-/dev/null}" 2>/dev/null)"
+if [ "$private" != "true" ]; then
+  echo "::error::This self-hosted runner only runs jobs for private repositories. ${GITHUB_REPOSITORY:-This repository} is public or its visibility is unknown. Switch its workflows to GitHub-hosted runners and remove this runner."
+  exit 1
+fi
+HOOK
+sudo install -d -o root -g wheel -m 755 "$HOOK_DIR"
+sudo install -o root -g wheel -m 755 "$TMP/refuse-public-repo.sh" "$HOOK"
+
+printf 'LANG=en_US.UTF-8\nLC_ALL=en_US.UTF-8\nACTIONS_RUNNER_HOOK_JOB_STARTED=%s\n' "$HOOK" \
+  | sudo -u "$CI_USER" tee "$RUNNER_DIR/.env" >/dev/null
 sudo -u "$CI_USER" cp "$RUNNER_DIR/bin/runsvc.sh" "$RUNNER_DIR/runsvc.sh"
 sudo -u "$CI_USER" chmod 755 "$RUNNER_DIR/runsvc.sh"
 
