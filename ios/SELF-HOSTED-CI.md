@@ -99,6 +99,35 @@ In a Makefile, a `for` loop over packages also hides failures: `bash -e` doesn't
 
 **Don't `brew install` in the workflow.** `ci` can't write to Homebrew. Use `command -v xcodegen || brew install xcodegen`, which is a no-op on the mini when the tool is already there and still works on hosted fallbacks.
 
+## Keep CI fast on a single runner
+
+With one self-hosted runner per repo, duplicate post-merge runs and redundant Xcode compilation quickly become the bottleneck. Build these into every repo's CI workflow from the start.
+
+### Deduplicate post-merge `main` runs and cancel stale builds
+
+- **Cancel stale `main` builds too.** Set `concurrency.cancel-in-progress: true` for `push` to `main` as well as `pull_request`:
+
+  ```yaml
+  concurrency:
+    group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: true
+  ```
+
+  With one runner per repo, merging two PRs back-to-back otherwise queues stale `main` runs behind each other and blocks the next PR from starting.
+
+- **Skip duplicate `main` runs with a git tree-SHA cache.** Add a small helper (for example `scripts/ci-tree-cache.sh`) keyed by `git rev-parse HEAD^{tree}` under the runner's Xcode-scoped cache directory (`passed-trees/<job>/<tree-sha>`):
+  - GitHub Actions' `pull_request` event already checks out the synthetic `PR + main` merge commit. When a PR job passes, write a marker for its tree SHA.
+  - On `push` to `main`, if `HEAD^{tree}` already has a passing marker (and `clean_cache` isn't set), skip the duplicate build and test in ~3 seconds. Because it hashes the tree rather than the commit SHA, it works identically for merge commits, squash merges, and rebase merges whenever `main` didn't move.
+  - If concurrent merges or direct pushes produce a new tree SHA, full CI still runs automatically.
+  - Degrade safely on hosted fallback runners (`CI_RUNS_ON`, where the cache is empty so full CI runs), clear markers on `clean_cache` or Xcode upgrades (by scoping the cache path to the Xcode version), and prune markers older than 30 days.
+
+### Avoid redundant Xcode builds and serial bottlenecks
+
+- **Match build and test iOS destinations.** Don't build with `generic/platform=iOS Simulator` and test with a concrete simulator UDID — the destination mismatch triggers recompilation during `test`. Resolve `IOS_DESTINATION` once in a `Bootstrap` step and export it via `$GITHUB_ENV` so every subsequent step uses the exact same destination.
+- **Use `build-for-testing` + `test-without-building` in CI.** Run `xcodebuild build-for-testing` in the `Build` step and `xcodebuild test-without-building` in the `Test` step (and in any secondary test schemes, such as pseudo-localization, that share the same test bundle). Keep local `make test` defaulting to `xcodebuild test`.
+- **Don't regenerate XcodeGen projects repeatedly.** Run `xcodegen generate --use-cache --cache-path .build/xcodegen-cache/<app>` in `Bootstrap`, and honor `SKIP_PROJECTS=1` across all downstream Makefile targets and guard scripts so they don't re-run XcodeGen on every step.
+- **Parallelize independent SwiftPM package tests and reuse DerivedData in guards.** Packages with separate `--scratch-path` directories can run `swift test` in parallel — capture per-package logs and exit codes, then fail at the end if any package failed. Guard scripts that call `xcodebuild -showBuildSettings` should point at the existing platform-specific `DERIVED_DATA_MACOS` / `DERIVED_DATA_IOS` subdirectories instead of creating a third DerivedData root.
+
 ## Before making a repo public
 
 Do this **before** flipping a repo from private to public:
